@@ -1,0 +1,117 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #0c131c;
+    color: #e6edf3;
+    font-family:
+      "Inter",
+      "PingFang SC",
+      "Microsoft YaHei",
+      system-ui,
+      -apple-system,
+      sans-serif;
+  }
+
+  button:focus-visible,
+  input:focus-visible {
+    outline: 1px solid #38bdf8;
+    outline-offset: 1px;
+  }
+}
+
+/* 全局等宽防抖数字排版 */
+.tabular-nums,
+.font-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 蓝调深石板工业滚动条 */
+.scada-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #2d3e52 #0c131c;
+}
+
+.scada-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.scada-scroll::-webkit-scrollbar-track {
+  background: #0c131c;
+}
+
+.scada-scroll::-webkit-scrollbar-thumb {
+  background: #2d3e52;
+  border-radius: 3px;
+}
+
+.scada-scroll::-webkit-scrollbar-thumb:hover {
+  background: #3f556e;
+}
+
+/* P&ID 管路流动虚线关键帧 */
+@keyframes flowDash {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes flowDashReverse {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 24;
+  }
+}
+
+/* 精密哑光工业滑块 */
+input[type="range"].scada-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: #253445;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].scada-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: #38bdf8;
+  border: 2px solid #0c131c;
+  transition: background-color 0.12s ease;
+}
+
+input[type="range"].scada-slider::-webkit-slider-thumb:hover {
+  background: #7dd3fc;
+}
+
+input[type="range"].scada-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: #38bdf8;
+  border: 2px solid #0c131c;
+}
+
+input[type="range"].scada-slider:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
