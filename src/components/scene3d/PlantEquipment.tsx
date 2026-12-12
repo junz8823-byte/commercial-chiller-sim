@@ -8,7 +8,7 @@ import type {
   ValveState,
 } from '../../types/simulation';
 import { CHILLER_LAYOUT, MEDIA_COLORS, createChillerCurves } from './layout';
-import { createBrushedMetalTextures } from './textures';
+import { createBrushedMetalTextures, createIndoorWallTexture } from './textures';
 import { getLiveTelemetry } from '../../store/useSimulationStore';
 
 export interface PlantEquipmentProps {
@@ -48,6 +48,52 @@ function SplitPlantArchitecture() {
 
   // 裙楼外立面爬梯横档
   const podiumLadderRungs = Array.from({ length: 9 }, (_, i) => 0.35 + i * 0.32);
+
+  // 室内机房墙面微纹理 + 工业三防 LED 灯条（单 InstancedMesh，卸载严格 dispose）
+  const wallTexture = useMemo(() => createIndoorWallTexture(), []);
+  const ledStripGeom = useMemo(() => new THREE.BoxGeometry(1.55, 0.065, 0.075), []);
+  const ledStripMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#FFF6E5',
+        emissive: '#FFE9C4',
+        emissiveIntensity: 1.35,
+        roughness: 0.3,
+      }),
+    []
+  );
+  const ledStripsRef = useRef<THREE.InstancedMesh>(null);
+
+  useEffect(() => {
+    const mesh = ledStripsRef.current;
+    if (!mesh) return;
+    const dummy = new THREE.Object3D();
+    // 4 根后墙上方三防 LED 灯条 + 2 根左侧墙上方三防 LED 灯条
+    const strips: Array<{ pos: [number, number, number]; rotY: number }> = [
+      { pos: [-2.4, 3.18, rZ - rHalfD + 0.16], rotY: 0 },
+      { pos: [-0.2, 3.18, rZ - rHalfD + 0.16], rotY: 0 },
+      { pos: [2.0, 3.18, rZ - rHalfD + 0.16], rotY: 0 },
+      { pos: [4.2, 3.18, rZ - rHalfD + 0.16], rotY: 0 },
+      { pos: [rX - rHalfW + 0.16, 3.18, -1.55], rotY: Math.PI / 2 },
+      { pos: [rX - rHalfW + 0.16, 3.18, 1.45], rotY: Math.PI / 2 },
+    ];
+    for (let i = 0; i < strips.length; i++) {
+      dummy.position.set(...strips[i].pos);
+      dummy.rotation.set(0, strips[i].rotY, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }, [rX, rZ, rHalfW, rHalfD]);
+
+  useEffect(() => {
+    return () => {
+      wallTexture.dispose();
+      ledStripGeom.dispose();
+      ledStripMat.dispose();
+    };
+  }, [wallTexture, ledStripGeom, ledStripMat]);
 
   return (
     <group name="split-plant-architecture">
@@ -108,7 +154,7 @@ function SplitPlantArchitecture() {
           </mesh>
           <mesh position={[0, wainscotH + upperWallH / 2, 0]} castShadow receiveShadow>
             <boxGeometry args={[rW + wallThick, upperWallH, wallThick]} />
-            <meshStandardMaterial color="#7D8A97" roughness={0.72} metalness={0.12} />
+            <meshStandardMaterial map={wallTexture} roughness={0.76} metalness={0.08} />
           </mesh>
           {/* 顶部金属压顶收边 */}
           <mesh position={[0, wH + 0.035, 0]}>
@@ -140,6 +186,27 @@ function SplitPlantArchitecture() {
             <boxGeometry args={[8.8, 0.09, 0.24]} />
             <meshStandardMaterial color="#8E9BA8" metalness={0.76} roughness={0.34} />
           </mesh>
+          {/* 后墙简约安全警示标牌（配电/高压冷媒提示） */}
+          <group position={[1.45, 1.72, wallThick / 2 + 0.014]}>
+            <mesh>
+              <boxGeometry args={[0.62, 0.42, 0.016]} />
+              <meshStandardMaterial color="#232C36" roughness={0.6} />
+            </mesh>
+            <mesh position={[0, 0.13, 0.01]}>
+              <boxGeometry args={[0.56, 0.1, 0.008]} />
+              <meshStandardMaterial color="#D9A31E" roughness={0.5} />
+            </mesh>
+          </group>
+          <group position={[3.35, 1.72, wallThick / 2 + 0.014]}>
+            <mesh>
+              <boxGeometry args={[0.62, 0.42, 0.016]} />
+              <meshStandardMaterial color="#232C36" roughness={0.6} />
+            </mesh>
+            <mesh position={[0, 0.13, 0.01]}>
+              <boxGeometry args={[0.56, 0.1, 0.008]} />
+              <meshStandardMaterial color="#4A8CB8" roughness={0.5} />
+            </mesh>
+          </group>
         </group>
 
         {/* 左侧墙 (x = -4.45) */}
@@ -150,7 +217,7 @@ function SplitPlantArchitecture() {
           </mesh>
           <mesh position={[0, wainscotH + upperWallH / 2, 0]} castShadow receiveShadow>
             <boxGeometry args={[wallThick, upperWallH, rD]} />
-            <meshStandardMaterial color="#7D8A97" roughness={0.72} metalness={0.12} />
+            <meshStandardMaterial map={wallTexture} roughness={0.76} metalness={0.08} />
           </mesh>
           <mesh position={[0, wH + 0.035, 0]}>
             <boxGeometry args={[wallThick + 0.08, 0.07, rD + 0.08]} />
@@ -172,7 +239,7 @@ function SplitPlantArchitecture() {
           </mesh>
           <mesh position={[0, wainscotH + upperWallH / 2, 0]} castShadow receiveShadow>
             <boxGeometry args={[wallThick, upperWallH, rD]} />
-            <meshStandardMaterial color="#7D8A97" roughness={0.72} metalness={0.12} />
+            <meshStandardMaterial map={wallTexture} roughness={0.76} metalness={0.08} />
           </mesh>
           <mesh position={[0, wH + 0.035, 0]}>
             <boxGeometry args={[wallThick + 0.08, 0.07, rD + 0.08]} />
@@ -185,6 +252,13 @@ function SplitPlantArchitecture() {
             </mesh>
           ))}
         </group>
+
+        {/* 室内后墙与左墙上方 6 组工业三防 LED 灯带（单 InstancedMesh，零实时光源开销） */}
+        <instancedMesh
+          ref={ledStripsRef}
+          args={[ledStripGeom, ledStripMat, 6]}
+          frustumCulled={false}
+        />
 
         {/* 右侧隔墙 2 个不锈钢止水穿墙套管（冷却供水 y=1.30 / 冷却回水 y=0.58） */}
         {[

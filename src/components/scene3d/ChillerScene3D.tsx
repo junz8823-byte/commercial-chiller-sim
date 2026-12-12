@@ -344,8 +344,8 @@ function ShowroomEnvironment({ lowPowerMode }: { lowPowerMode: boolean }) {
       {/* 3. 蓝调冷色轮廓补光 */}
       <directionalLight position={[-8, 9, -11]} intensity={0.75} color="#8CC0E8" />
 
-      {/* 蓝调黄昏天空穹顶 + 远景商业天际线 + 内外分区地面 */}
-      <SceneBackdrop />
+      {/* 蓝调暮光 CBD 智慧园区三层景深 + 室外湿球气候联动 */}
+      <SceneBackdrop lowPowerMode={lowPowerMode} />
 
       {/* 高画质模式下启用室内机房与右侧裙楼屋顶双接触阴影 */}
       {!lowPowerMode && (

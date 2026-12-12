@@ -137,3 +137,54 @@ export function createIndustrialFloorTexture(maxAnisotropy: number): THREE.Canva
   texture.needsUpdate = true;
   return texture;
 }
+
+/**
+ * 离屏 Canvas 生成 256×256 室内机房墙面微纹理（细腻吸音板/混凝土微噪 + 底部墙角柔和 AO）
+ * 调用方须在组件卸载时调用 texture.dispose() 释放显存。
+ */
+export function createIndoorWallTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    // 顶部清爽浅冷灰 -> 底部贴近墙裙的柔和暗角 AO
+    const grad = ctx.createLinearGradient(0, 0, 0, size);
+    grad.addColorStop(0.0, '#8592A0');
+    grad.addColorStop(0.75, '#7B8896');
+    grad.addColorStop(1.0, '#5E6B78');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    // 细腻哑光颗粒微噪
+    const img = ctx.getImageData(0, 0, size, size);
+    const d = img.data;
+    let seed = 6131;
+    for (let i = 0; i < d.length; i += 4) {
+      seed = (seed * 16807) % 2147483647;
+      const delta = ((seed & 0xff) / 255 - 0.5) * 10;
+      d[i] = Math.min(255, Math.max(0, d[i] + delta));
+      d[i + 1] = Math.min(255, Math.max(0, d[i + 1] + delta));
+      d[i + 2] = Math.min(255, Math.max(0, d[i + 2] + delta));
+    }
+    ctx.putImageData(img, 0, 0);
+
+    // 细微水平接缝装饰纹
+    ctx.strokeStyle = 'rgba(42, 52, 64, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, size * 0.5);
+    ctx.lineTo(size, size * 0.5);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(4, 1);
+  tex.needsUpdate = true;
+  return tex;
+}
