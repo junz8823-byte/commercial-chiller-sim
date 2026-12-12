@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { SimulationTelemetry } from '../../types/simulation';
 import { MEDIA_COLORS, createChillerCurves } from './layout';
+import { getLiveTelemetry } from '../../store/useSimulationStore';
 
 export interface FlowParticlesProps {
   telemetry: SimulationTelemetry;
@@ -41,7 +42,7 @@ const TOTAL_PARTICLES =
  * - 锥体沿管路切线方向对齐，优雅指示介质流向与流速
  * - 冷冻水 / 冷却水 / 冷媒回路独立绑定流量，断流或停机时立即静止
  */
-export function FlowParticles({ telemetry, running, xrayMode }: FlowParticlesProps) {
+export function FlowParticles({ xrayMode }: FlowParticlesProps) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
 
   const curves = useMemo(() => createChillerCurves(), []);
@@ -116,25 +117,26 @@ export function FlowParticles({ telemetry, running, xrayMode }: FlowParticlesPro
     if (!mesh) return;
 
     const dt = Math.min(delta, 0.05);
+    const live = getLiveTelemetry();
 
-    const hasChwFlow = telemetry.chwFlowLs >= 1.0;
-    const hasCwFlow = telemetry.cwFlowLs >= 1.0;
-    const hasRefrigFlow = running && telemetry.refrigerantMassFlowKgs > 0.05;
+    const hasChwFlow = live.chwFlowLs >= 1.0;
+    const hasCwFlow = live.cwFlowLs >= 1.0;
+    const hasRefrigFlow = live.plant.chillerActualRunning && live.refrigerantMassFlowKgs > 0.05;
 
     if (hasChwFlow) {
-      const chwSpeed = Math.min(0.45, Math.max(0.05, (telemetry.chwFlowLs / 168) * 0.22));
+      const chwSpeed = Math.min(0.45, Math.max(0.05, (live.chwFlowLs / 168) * 0.22));
       progressRef.current.chw = (progressRef.current.chw + dt * chwSpeed) % 1;
     }
 
     if (hasCwFlow) {
-      const cwSpeed = Math.min(0.45, Math.max(0.05, (telemetry.cwFlowLs / 205) * 0.2));
+      const cwSpeed = Math.min(0.45, Math.max(0.05, (live.cwFlowLs / 205) * 0.2));
       progressRef.current.cw = (progressRef.current.cw + dt * cwSpeed) % 1;
     }
 
     if (hasRefrigFlow) {
       const refSpeed = Math.min(
         0.75,
-        Math.max(0.09, (telemetry.refrigerantMassFlowKgs / 18) * 0.34)
+        Math.max(0.09, (live.refrigerantMassFlowKgs / 18) * 0.34)
       );
       progressRef.current.discharge = (progressRef.current.discharge + dt * refSpeed * 1.25) % 1;
       progressRef.current.liquid = (progressRef.current.liquid + dt * refSpeed * 0.85) % 1;

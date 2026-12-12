@@ -9,6 +9,7 @@ import type {
 } from '../../types/simulation';
 import { CHILLER_LAYOUT, MEDIA_COLORS, createChillerCurves } from './layout';
 import { createBrushedMetalTextures } from './textures';
+import { getLiveTelemetry } from '../../store/useSimulationStore';
 
 export interface PlantEquipmentProps {
   telemetry: SimulationTelemetry;
@@ -366,6 +367,7 @@ function PressureGauge({ position }: { position: [number, number, number] }) {
 function MotorizedButterflyValve({
   position,
   valve,
+  valveKey,
   accentColor,
   highlightProps,
   onClick,
@@ -374,6 +376,7 @@ function MotorizedButterflyValve({
 }: {
   position: [number, number, number];
   valve: ValveState;
+  valveKey: 'chw' | 'cw';
   accentColor: string;
   highlightProps: { emissive: string; emissiveIntensity: number };
   onClick: (e: ThreeEvent<MouseEvent>) => void;
@@ -384,7 +387,9 @@ function MotorizedButterflyValve({
 
   useFrame((_, delta) => {
     if (!indicatorRef.current) return;
-    const targetAngle = (Math.max(0, Math.min(100, valve.positionPct)) / 100) * (Math.PI / 2);
+    const live = getLiveTelemetry();
+    const liveValve = valveKey === 'chw' ? live.plant.chwValve : live.plant.cwValve;
+    const targetAngle = (Math.max(0, Math.min(100, liveValve.positionPct)) / 100) * (Math.PI / 2);
     indicatorRef.current.rotation.y = THREE.MathUtils.lerp(
       indicatorRef.current.rotation.y,
       targetAngle,
@@ -463,6 +468,7 @@ function MotorizedButterflyValve({
 function CentrifugalPumpUnit({
   position,
   pump,
+  pumpKey,
   voluteColor,
   roughnessMap,
   highlightProps,
@@ -472,6 +478,7 @@ function CentrifugalPumpUnit({
 }: {
   position: [number, number, number];
   pump: PumpState;
+  pumpKey: 'chw' | 'cw';
   voluteColor: string;
   roughnessMap: THREE.Texture;
   highlightProps: { emissive: string; emissiveIntensity: number };
@@ -494,8 +501,10 @@ function CentrifugalPumpUnit({
   );
 
   useFrame((_, delta) => {
-    if (shaftRef.current && pump.running && pump.freqHz > 0.5) {
-      const speed = (pump.freqHz / 50) * 16.0;
+    const live = getLiveTelemetry();
+    const livePump = pumpKey === 'chw' ? live.plant.chwPump : live.plant.cwPump;
+    if (shaftRef.current && livePump.running && livePump.freqHz > 0.5) {
+      const speed = (livePump.freqHz / 50) * 16.0;
       shaftRef.current.rotation.x += delta * speed;
     }
   });
@@ -663,15 +672,7 @@ function CentrifugalPumpUnit({
 /**
  * 屋顶冷却塔顶部上升散热水雾粒子（单 InstancedMesh，风机停转时平滑消失）
  */
-function TowerMistParticles({
-  fanRunning,
-  fanFreqHz,
-  heatRejectionKw,
-}: {
-  fanRunning: boolean;
-  fanFreqHz: number;
-  heatRejectionKw: number;
-}) {
+function TowerMistParticles() {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const count = 34;
 
@@ -696,6 +697,11 @@ function TowerMistParticles({
     const mesh = meshRef.current;
     if (!mesh) return;
     const dt = Math.min(delta, 0.05);
+    const { coolingTower } = getLiveTelemetry().plant;
+    const fanRunning = coolingTower.running;
+    const fanFreqHz = coolingTower.fanFreqHz;
+    const heatRejectionKw = coolingTower.heatRejectionKw;
+
     const active = fanRunning && fanFreqHz > 1;
     const targetVis = active ? Math.min(1, 0.4 + (fanFreqHz / 50) * 0.6) : 0;
     visibilityRef.current = THREE.MathUtils.lerp(visibilityRef.current, targetVis, dt * 4);
@@ -742,7 +748,7 @@ function TowerMistParticles({
 /**
  * 屋顶冷却塔内部淋水雨滴粒子（单 InstancedMesh，冷却水断流时立即静止隐藏）
  */
-function TowerRainParticles({ cwFlowLs }: { cwFlowLs: number }) {
+function TowerRainParticles() {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const count = 36;
 
@@ -766,6 +772,7 @@ function TowerRainParticles({ cwFlowLs }: { cwFlowLs: number }) {
     const mesh = meshRef.current;
     if (!mesh) return;
     const dt = Math.min(delta, 0.05);
+    const cwFlowLs = getLiveTelemetry().cwFlowLs;
     const hasFlow = cwFlowLs > 1;
     if (hasFlow) {
       clockRef.current += dt * (0.6 + (cwFlowLs / 205) * 0.9);
@@ -857,15 +864,16 @@ export function PlantEquipment({
     []
   );
 
-  // 屋顶冷却塔 6 叶轴流风机旋转 + 冷却塔风机故障红光脉冲高亮
+  // 屋顶冷却塔 6 叶轴流风机 60fps 旋转 + 冷却塔风机故障红光脉冲高亮
   useFrame((state, delta) => {
-    const tower = telemetry.plant.coolingTower;
+    const live = getLiveTelemetry();
+    const tower = live.plant.coolingTower;
     if (fanRef.current && tower.running && tower.fanFreqHz > 0.5) {
       const speed = (tower.fanFreqHz / 50) * 12.5;
       fanRef.current.rotation.y += delta * speed;
     }
 
-    const towerFault = telemetry.plant.faultComponentId === 'cooling_tower';
+    const towerFault = live.plant.faultComponentId === 'cooling_tower';
     const pulse = 0.5 + 0.5 * Math.sin(state.clock.elapsedTime * 7.8);
 
     const updateTowerMat = (mat: THREE.MeshStandardMaterial | null) => {
@@ -930,6 +938,7 @@ export function PlantEquipment({
       <MotorizedButterflyValve
         position={valves.chw}
         valve={plant.chwValve}
+        valveKey="chw"
         accentColor={MEDIA_COLORS.chw}
         highlightProps={getHighlightProps('valves')}
         {...bindInteraction('valves')}
@@ -937,6 +946,7 @@ export function PlantEquipment({
       <MotorizedButterflyValve
         position={valves.cw}
         valve={plant.cwValve}
+        valveKey="cw"
         accentColor={MEDIA_COLORS.cwIn}
         highlightProps={getHighlightProps('valves')}
         {...bindInteraction('valves')}
@@ -946,6 +956,7 @@ export function PlantEquipment({
       <CentrifugalPumpUnit
         position={pumps.chw}
         pump={plant.chwPump}
+        pumpKey="chw"
         voluteColor={MEDIA_COLORS.chw}
         roughnessMap={brushedTextures.roughnessMap}
         highlightProps={getHighlightProps('chw_pump')}
@@ -954,6 +965,7 @@ export function PlantEquipment({
       <CentrifugalPumpUnit
         position={pumps.cw}
         pump={plant.cwPump}
+        pumpKey="cw"
         voluteColor={MEDIA_COLORS.cwIn}
         roughnessMap={brushedTextures.roughnessMap}
         highlightProps={getHighlightProps('cw_pump')}
@@ -1028,7 +1040,7 @@ export function PlantEquipment({
         </mesh>
       </group>
 
-      {/* ===================== 5. 屋顶逆流式冷却塔平台（CT-01，Y = 4.85 起） ===================== */}
+      {/* ===================== 5. 屋顶逆流式冷却塔平台（CT-01，Y = 2.85 起） ===================== */}
       <group
         name="cooling-tower"
         position={coolingTower.center}
@@ -1265,12 +1277,8 @@ export function PlantEquipment({
         </group>
 
         {/* 冷却塔顶部水雾与内部淋水雨滴 */}
-        <TowerMistParticles
-          fanRunning={plant.coolingTower.running}
-          fanFreqHz={plant.coolingTower.fanFreqHz}
-          heatRejectionKw={plant.coolingTower.heatRejectionKw}
-        />
-        <TowerRainParticles cwFlowLs={telemetry.cwFlowLs} />
+        <TowerMistParticles />
+        <TowerRainParticles />
       </group>
     </group>
   );

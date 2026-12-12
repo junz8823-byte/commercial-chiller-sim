@@ -100,6 +100,7 @@ export const PRESET_DEFINITIONS: PresetDefinition[] = [
 
 const MAX_HISTORY_SAMPLES = 120;
 const SAMPLE_INTERVAL_SEC = 0.5;
+const UI_SYNC_INTERVAL_SEC = 0.1;
 
 const FAULT_TARGET_COMPONENT: Record<FaultMode, ComponentId | null> = {
   none: null,
@@ -120,6 +121,32 @@ function toHistorySample(t: SimulationTelemetry): HistorySample {
     evapPressureKpa: t.evapPressureKpa,
     condPressureKpa: t.condPressureKpa,
   };
+}
+
+// 模块级 60fps 实时求解状态与 10Hz React UI 同步累加器
+let liveSolverState: SolverInternalState = createInitialSolverState(DEFAULT_CONTROLS);
+let uiSyncAccumSec = 0;
+
+/**
+ * 供 Three.js useFrame 60fps 零开销直读最新物理遥测（绕过 React 重渲染）
+ */
+export function getLiveTelemetry(): SimulationTelemetry {
+  return liveSolverState.telemetry;
+}
+
+function hasDiscreteStateJump(
+  prev: SimulationTelemetry,
+  next: SimulationTelemetry
+): boolean {
+  return (
+    prev.plant.interlock.tripReason !== next.plant.interlock.tripReason ||
+    prev.plant.sequencePhase !== next.plant.sequencePhase ||
+    prev.plant.chillerActualRunning !== next.plant.chillerActualRunning ||
+    prev.isSurgeWarning !== next.isSurgeWarning ||
+    prev.plant.interlock.isHighPressureAlarm !==
+      next.plant.interlock.isHighPressureAlarm ||
+    prev.plant.activeFault !== next.plant.activeFault
+  );
 }
 
 interface SimulationStore {
@@ -150,13 +177,11 @@ interface SimulationStore {
   resetSimulation: () => void;
 }
 
-const initialSolverState = createInitialSolverState(DEFAULT_CONTROLS);
-
-export const useSimulationStore = create<SimulationStore>((set) => ({
+export const useSimulationStore = create<SimulationStore>((set, get) => ({
   controls: { ...DEFAULT_CONTROLS },
-  solverState: initialSolverState,
-  telemetry: initialSolverState.telemetry,
-  history: [toHistorySample(initialSolverState.telemetry)],
+  solverState: liveSolverState,
+  telemetry: liveSolverState.telemetry,
+  history: [toHistorySample(liveSolverState.telemetry)],
   selectedComponent: 'compressor',
   viewMode: 'split',
   xrayMode: false,
@@ -165,19 +190,20 @@ export const useSimulationStore = create<SimulationStore>((set) => ({
 
   setControl: (key, value) =>
     set((state) => {
+      const currentTelemetry = liveSolverState.telemetry;
       const nextControls: SimulationControls = {
         ...state.controls,
         [key]: value,
       };
       // 切换到手动模式时，同步当前机房外围设备实际运行状态与主机参数，避免切换瞬间误停设备导致跳机
       if (key === 'controlMode' && value === 'manual') {
-        const plant = state.telemetry.plant;
+        const plant = currentTelemetry.plant;
         nextControls.running = plant.chillerActualRunning;
         nextControls.manualIgvPct = Math.round(
-          Math.min(100, Math.max(15, state.telemetry.igvOpeningPct || 50))
+          Math.min(100, Math.max(15, currentTelemetry.igvOpeningPct || 50))
         );
         nextControls.manualFreqHz = Math.round(
-          Math.min(60, Math.max(30, state.telemetry.compressorFreqHz || 45))
+          Math.min(60, Math.max(30, currentTelemetry.compressorFreqHz || 45))
         );
         nextControls.manualChwValveOpen =
           plant.chwValve.commandOpen || plant.chwValve.isOpen;
@@ -196,21 +222,25 @@ export const useSimulationStore = create<SimulationStore>((set) => ({
           Math.min(50, Math.max(0, plant.coolingTower.fanFreqHz))
         );
       }
+      uiSyncAccumSec = 0;
       return {
         controls: nextControls,
+        solverState: liveSolverState,
+        telemetry: currentTelemetry,
         activePreset: key === 'simSpeed' ? state.activePreset : null,
       };
     }),
 
   setFaultMode: (fault) =>
     set((state) => {
+      uiSyncAccumSec = 0;
       if (fault === 'none') {
         const wasTripped =
-          state.solverState.tripReason !== 'none' ||
-          state.solverState.sequencePhase === 'tripped';
-        const nextSolver = wasTripped
-          ? resetSolverTrip(state.solverState)
-          : state.solverState;
+          liveSolverState.tripReason !== 'none' ||
+          liveSolverState.sequencePhase === 'tripped';
+        if (wasTripped) {
+          liveSolverState = resetSolverTrip(liveSolverState);
+        }
         const nextControls: SimulationControls = {
           ...state.controls,
           activeFault: 'none',
@@ -231,8 +261,8 @@ export const useSimulationStore = create<SimulationStore>((set) => ({
         };
         return {
           controls: nextControls,
-          solverState: nextSolver,
-          telemetry: nextSolver.telemetry,
+          solverState: liveSolverState,
+          telemetry: liveSolverState.telemetry,
           activePreset:
             state.activePreset === 'surge_test' ? null : state.activePreset,
         };
@@ -244,6 +274,8 @@ export const useSimulationStore = create<SimulationStore>((set) => ({
           ...state.controls,
           activeFault: fault,
         },
+        solverState: liveSolverState,
+        telemetry: liveSolverState.telemetry,
         selectedComponent: targetComponent ?? state.selectedComponent,
         activePreset: null,
       };
@@ -251,12 +283,13 @@ export const useSimulationStore = create<SimulationStore>((set) => ({
 
   startPlantAuto: () =>
     set((state) => {
+      uiSyncAccumSec = 0;
       const wasTripped =
-        state.solverState.tripReason !== 'none' ||
-        state.solverState.sequencePhase === 'tripped';
-      const clearedSolver = wasTripped
-        ? resetSolverTrip(state.solverState)
-        : state.solverState;
+        liveSolverState.tripReason !== 'none' ||
+        liveSolverState.sequencePhase === 'tripped';
+      if (wasTripped) {
+        liveSolverState = resetSolverTrip(liveSolverState);
+      }
       return {
         controls: {
           ...state.controls,
@@ -264,25 +297,31 @@ export const useSimulationStore = create<SimulationStore>((set) => ({
           plantAutoAction: 'run',
           running: true,
         },
-        solverState: clearedSolver,
-        telemetry: clearedSolver.telemetry,
+        solverState: liveSolverState,
+        telemetry: liveSolverState.telemetry,
       };
     }),
 
   stopPlantAuto: () =>
-    set((state) => ({
-      controls: {
-        ...state.controls,
-        controlMode: 'auto',
-        plantAutoAction: 'stop',
-        running: false,
-      },
-      activePreset: null,
-    })),
+    set((state) => {
+      uiSyncAccumSec = 0;
+      return {
+        controls: {
+          ...state.controls,
+          controlMode: 'auto',
+          plantAutoAction: 'stop',
+          running: false,
+        },
+        solverState: liveSolverState,
+        telemetry: liveSolverState.telemetry,
+        activePreset: null,
+      };
+    }),
 
   resetTrip: () =>
     set((state) => {
-      const clearedSolver = resetSolverTrip(state.solverState);
+      uiSyncAccumSec = 0;
+      liveSolverState = resetSolverTrip(liveSolverState);
       return {
         controls: {
           ...state.controls,
@@ -292,8 +331,8 @@ export const useSimulationStore = create<SimulationStore>((set) => ({
               ? 'stop'
               : state.controls.plantAutoAction,
         },
-        solverState: clearedSolver,
-        telemetry: clearedSolver.telemetry,
+        solverState: liveSolverState,
+        telemetry: liveSolverState.telemetry,
       };
     }),
 
@@ -301,20 +340,21 @@ export const useSimulationStore = create<SimulationStore>((set) => ({
     set((state) => {
       const preset = PRESET_DEFINITIONS.find((p) => p.id === presetId);
       if (!preset) return state;
+      uiSyncAccumSec = 0;
       const wasTripped =
-        state.solverState.tripReason !== 'none' ||
-        state.solverState.sequencePhase === 'tripped';
-      const clearedSolver = wasTripped
-        ? resetSolverTrip(state.solverState)
-        : state.solverState;
+        liveSolverState.tripReason !== 'none' ||
+        liveSolverState.sequencePhase === 'tripped';
+      if (wasTripped) {
+        liveSolverState = resetSolverTrip(liveSolverState);
+      }
       return {
         controls: {
           ...state.controls,
           activeFault: 'none',
           ...preset.controls,
         },
-        solverState: clearedSolver,
-        telemetry: clearedSolver.telemetry,
+        solverState: liveSolverState,
+        telemetry: liveSolverState.telemetry,
         activePreset: presetId,
       };
     }),
@@ -327,45 +367,56 @@ export const useSimulationStore = create<SimulationStore>((set) => ({
 
   selectComponent: (id) => set({ selectedComponent: id }),
 
-  tick: (dtSec) =>
-    set((state) => {
-      const clampedDt = Math.min(0.1, Math.max(0.001, dtSec));
-      const nextSolverState = stepSimulation(
-        state.solverState,
-        state.controls,
-        clampedDt
-      );
-      const nextTelemetry = nextSolverState.telemetry;
+  tick: (dtSec) => {
+    const clampedDt = Math.min(0.1, Math.max(0.001, dtSec));
+    const state = get();
+    liveSolverState = stepSimulation(liveSolverState, state.controls, clampedDt);
+    uiSyncAccumSec += clampedDt;
 
-      const lastSample = state.history[state.history.length - 1];
-      let nextHistory = state.history;
-      if (
-        !lastSample ||
-        nextTelemetry.timestampSec - lastSample.timestampSec >= SAMPLE_INTERVAL_SEC
-      ) {
-        const sample = toHistorySample(nextTelemetry);
-        nextHistory =
-          state.history.length >= MAX_HISTORY_SAMPLES
-            ? [...state.history.slice(state.history.length - MAX_HISTORY_SAMPLES + 1), sample]
-            : [...state.history, sample];
-      }
+    const nextTelemetry = liveSolverState.telemetry;
+    const needsSync =
+      uiSyncAccumSec >= UI_SYNC_INTERVAL_SEC ||
+      hasDiscreteStateJump(state.telemetry, nextTelemetry);
 
-      return {
-        solverState: nextSolverState,
-        telemetry: nextTelemetry,
-        history: nextHistory,
-      };
-    }),
+    if (!needsSync) {
+      return;
+    }
+
+    uiSyncAccumSec = 0;
+
+    const lastSample = state.history[state.history.length - 1];
+    let nextHistory = state.history;
+    if (
+      !lastSample ||
+      nextTelemetry.timestampSec - lastSample.timestampSec >= SAMPLE_INTERVAL_SEC
+    ) {
+      const sample = toHistorySample(nextTelemetry);
+      nextHistory =
+        state.history.length >= MAX_HISTORY_SAMPLES
+          ? [
+              ...state.history.slice(state.history.length - MAX_HISTORY_SAMPLES + 1),
+              sample,
+            ]
+          : [...state.history, sample];
+    }
+
+    set({
+      solverState: liveSolverState,
+      telemetry: nextTelemetry,
+      history: nextHistory,
+    });
+  },
 
   resetSimulation: () =>
     set(() => {
       const freshControls = { ...DEFAULT_CONTROLS };
-      const freshSolver = createInitialSolverState(freshControls);
+      liveSolverState = createInitialSolverState(freshControls);
+      uiSyncAccumSec = 0;
       return {
         controls: freshControls,
-        solverState: freshSolver,
-        telemetry: freshSolver.telemetry,
-        history: [toHistorySample(freshSolver.telemetry)],
+        solverState: liveSolverState,
+        telemetry: liveSolverState.telemetry,
+        history: [toHistorySample(liveSolverState.telemetry)],
         activePreset: null,
       };
     }),

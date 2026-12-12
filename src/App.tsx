@@ -42,7 +42,7 @@ export default function App() {
   const selectedComponent = useSimulationStore((s) => s.selectedComponent);
   const selectComponent = useSimulationStore((s) => s.selectComponent);
 
-  // 纯 UI 布局状态（不改动 useSimulationStore）
+  // 纯 UI 布局状态
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [bottomTab, setBottomTab] = useState<BottomTabId>('pid');
@@ -90,6 +90,10 @@ export default function App() {
     [immersive, rightOpen, selectComponent]
   );
 
+  const handleWebGLFallback = useCallback(() => {
+    useSimulationStore.getState().setViewMode('2d');
+  }, []);
+
   const handleSelectBottomTab = (tabId: BottomTabId) => {
     setBottomTab(tabId);
     if (bottomCollapsed) {
@@ -134,6 +138,7 @@ export default function App() {
                 selectedComponent={selectedComponent}
                 onSelectComponent={handleSelectComponent}
                 hudInsets={hudInsets}
+                onWebGLFallback={handleWebGLFallback}
               />
             </div>
 
@@ -185,7 +190,7 @@ export default function App() {
               </div>
             )}
 
-            {/* 底部单面板微透 Tab 坞（精准夹在左右抽屉之间，默认收起为 36px 精致条） */}
+            {/* 底部单面板微透 Tab 坞（精准夹在左右抽屉之间，支持平滑高度过渡） */}
             {showBottomDock && (
               <section
                 style={{
@@ -195,7 +200,7 @@ export default function App() {
                     ? BOTTOM_COLLAPSED_HEIGHT
                     : BOTTOM_EXPANDED_HEIGHT,
                 }}
-                className="absolute bottom-0 z-20 px-2 flex flex-col pointer-events-none"
+                className="absolute bottom-0 z-20 px-2 flex flex-col pointer-events-none transition-[height] duration-200 ease-out"
               >
                 <div className="pointer-events-auto h-full rounded-t-md border border-b-0 border-[#273647]/90 bg-[#111822]/90 backdrop-blur-md overflow-hidden flex flex-col">
                   <div className="h-9 shrink-0 px-2 border-b border-[#253445] flex items-center justify-between gap-2 select-none">
@@ -265,15 +270,32 @@ export default function App() {
             )}
           </>
         ) : (
-          /* 2D 组态专用视图 */
-          <div className="h-full w-full flex overflow-hidden">
-            {showLeftDrawer && leftOpen && (
-              <div className="h-full w-[280px] shrink-0 border-r border-[#253445] bg-[#111822]">
-                <ControlPanel />
+          /* 2D 组态专用视图（两侧保留贴边收起/展开手柄，彻底消除收起后无法展开死角） */
+          <div className="h-full w-full flex overflow-hidden bg-[#0C131C]">
+            {showLeftDrawer && (
+              <div className="flex h-full shrink-0">
+                {leftOpen && (
+                  <div className="h-full w-[280px] border-r border-[#253445] bg-[#111822]">
+                    <ControlPanel />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setLeftOpen((v) => !v)}
+                  title={leftOpen ? '收起机房操控台' : '展开机房操控台'}
+                  aria-label={leftOpen ? '收起机房操控台' : '展开机房操控台'}
+                  className="self-center flex h-14 w-5 items-center justify-center rounded-r-md border border-l-0 border-[#273647] bg-[#111822] text-[#8B9BB0] hover:border-[#38BDF8]/60 hover:text-[#E6EDF3] transition-colors cursor-pointer"
+                >
+                  {leftOpen ? (
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                </button>
               </div>
             )}
 
-            <main className="flex-1 min-w-0 min-h-0 p-2 grid grid-cols-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-2 overflow-hidden bg-[#0C131C]">
+            <main className="flex-1 min-w-0 min-h-0 p-2 grid grid-cols-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-2 overflow-hidden">
               <section className="min-h-0 rounded-md border border-[#253445] bg-[#161D26] overflow-hidden flex flex-col">
                 <div className="h-9 shrink-0 px-3 border-b border-[#253445] flex items-center justify-between text-xs select-none">
                   <span className="font-semibold text-[#E6EDF3]">
@@ -335,9 +357,26 @@ export default function App() {
               </section>
             </main>
 
-            {showRightDrawer && rightOpen && (
-              <div className="h-full w-[292px] shrink-0 border-l border-[#253445] bg-[#111822]">
-                <ComponentInspector />
+            {showRightDrawer && (
+              <div className="flex h-full shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setRightOpen((v) => !v)}
+                  title={rightOpen ? '收起设备检视器' : '展开设备检视器'}
+                  aria-label={rightOpen ? '收起设备检视器' : '展开设备检视器'}
+                  className="self-center flex h-14 w-5 items-center justify-center rounded-l-md border border-r-0 border-[#273647] bg-[#111822] text-[#8B9BB0] hover:border-[#38BDF8]/60 hover:text-[#E6EDF3] transition-colors cursor-pointer"
+                >
+                  {rightOpen ? (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                {rightOpen && (
+                  <div className="h-full w-[292px] border-l border-[#253445] bg-[#111822]">
+                    <ComponentInspector />
+                  </div>
+                )}
               </div>
             )}
           </div>

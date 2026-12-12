@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import type { ComponentId, SimulationTelemetry } from '../../types/simulation';
 import { CHILLER_LAYOUT, MEDIA_COLORS, createChillerCurves } from './layout';
 import { createBrushedMetalTextures } from './textures';
+import { getLiveTelemetry } from '../../store/useSimulationStore';
 
 export interface ChillerAssemblyProps {
   telemetry: SimulationTelemetry;
@@ -107,13 +108,9 @@ function FlangeBolts({
  * 蒸发器内部沸腾气泡（X-Ray 透视模式且运行时可见，InstancedMesh）
  */
 function BoilingBubbles({
-  running,
   visible,
-  loadFactor,
 }: {
-  running: boolean;
   visible: boolean;
-  loadFactor: number;
 }) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const count = 42;
@@ -139,7 +136,9 @@ function BoilingBubbles({
   useFrame((_, delta) => {
     const mesh = meshRef.current;
     if (!mesh || !visible) return;
-    if (running) {
+    const live = getLiveTelemetry();
+    if (live.plant.chillerActualRunning) {
+      const loadFactor = Math.min(1.2, Math.max(0.2, live.coolingCapacityKw / 1400));
       clockRef.current += delta * (0.6 + loadFactor * 0.9);
     }
     const t = clockRef.current;
@@ -240,19 +239,21 @@ export function ChillerAssembly({
 
   useFrame((state, delta) => {
     const t = state.clock.elapsedTime;
+    const live = getLiveTelemetry();
+    const isRunning = live.plant.chillerActualRunning;
 
-    // 1. 离心叶轮按压缩机转速实时旋转
-    if (impellerRef.current && running && telemetry.compressorRpm > 0) {
-      const angularSpeed = (telemetry.compressorRpm / 3000) * 14.0;
+    // 1. 离心叶轮按 60fps 实时压缩机转速旋转
+    if (impellerRef.current && isRunning && live.compressorRpm > 0) {
+      const angularSpeed = (live.compressorRpm / 3000) * 14.0;
       impellerRef.current.rotation.x += delta * angularSpeed;
     }
 
     const pulse = 0.5 + 0.5 * Math.sin(t * 7.8);
     const compFault =
-      telemetry.isSurgeWarning || telemetry.plant.faultComponentId === 'compressor';
+      live.isSurgeWarning || live.plant.faultComponentId === 'compressor';
     const condFault =
-      telemetry.plant.faultComponentId === 'condenser' ||
-      telemetry.plant.interlock.isHighPressureAlarm;
+      live.plant.faultComponentId === 'condenser' ||
+      live.plant.interlock.isHighPressureAlarm;
 
     // 2. 压缩机蜗壳与电机：故障/喘振时醒目红光脉冲高亮
     const applyFaultOrSelect = (
@@ -285,8 +286,8 @@ export function ChillerAssembly({
       const hasAlarm =
         compFault ||
         condFault ||
-        telemetry.plant.activeFault !== 'none' ||
-        telemetry.plant.interlock.tripReason !== 'none';
+        live.plant.activeFault !== 'none' ||
+        live.plant.interlock.tripReason !== 'none';
       if (hasAlarm) {
         alarmLedMatRef.current.emissiveIntensity = Math.sin(t * 9) > 0 ? 1.5 : 0.25;
       } else {
@@ -295,7 +296,7 @@ export function ChillerAssembly({
     }
 
     // 4. 蒸发器底部液态冷媒液面微颤
-    if (liquidSurfaceRef.current && running) {
+    if (liquidSurfaceRef.current && isRunning) {
       liquidSurfaceRef.current.position.y = -0.14 + Math.sin(t * 3.8) * 0.008;
     }
   });
@@ -328,7 +329,6 @@ export function ChillerAssembly({
   };
 
   const { evaporator, condenser, compressor, eev, controlPanel } = CHILLER_LAYOUT;
-  const loadFactor = Math.min(1.2, Math.max(0.2, telemetry.coolingCapacityKw / 1400));
 
   return (
     <group position={[CHILLER_LAYOUT.chillerOffsetX, 0, 0]}>
@@ -542,7 +542,7 @@ export function ChillerAssembly({
           />
         </mesh>
 
-        <BoilingBubbles running={running} visible={xrayMode} loadFactor={loadFactor} />
+        <BoilingBubbles visible={xrayMode} />
       </group>
 
       {/* ===================== 3. 卧式壳管式冷凝器 (Condenser) ===================== */}
